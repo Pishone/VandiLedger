@@ -50,7 +50,7 @@ The test copy has its own data and sits next to the real app.
 ### Make a release
 
 1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, commit and push.
-2. Push a matching tag, for example `git tag v1.0.1 && git push origin v1.0.1`.
+2. Push a matching tag, for example `git tag -m "v1.0.1" v1.0.1 && git push origin v1.0.1`.
 
 GitHub Actions then builds the signed APK and publishes it as a release. It needs two repository secrets: `KEYSTORE_BASE64` (the signing key file in base64) and `KEYSTORE_PASSWORD`.
 
