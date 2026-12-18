@@ -1,5 +1,6 @@
 <resources>
-    <style name="Base" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Base" parent="BaseV27" />
+    <style name="BaseV27" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:navigationBarColor">@color/bg</item>

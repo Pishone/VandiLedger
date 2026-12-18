@@ -6,8 +6,27 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.time.LocalDate
+import java.time.YearMonth
+import java.util.concurrent.ConcurrentHashMap
 
-class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vandiledger.db", null, 1) {
+/** What the entry list is showing. [vehicles] is needed to search by vehicle name. */
+class EntryFilter(private val vehicleId: Long?, private val search: String, private val vehicles: List<Vehicle>) {
+    /** Every word must appear in the note, the category or the vehicle's name. */
+    fun where(): Pair<String, Array<String>> {
+        val parts = mutableListOf("1")
+        val args = mutableListOf<String>()
+        if (vehicleId != null) parts += "vehicle_id=$vehicleId"
+        for (word in search.split(' ').filter { it.isNotBlank() }) {
+            val categories = Category.entries.filter { it.label.contains(word, true) }.joinToString(",") { "'${it.name}'" }
+            val ids = vehicles.filter { it.name.contains(word, true) }.joinToString(",") { it.id.toString() }
+            parts += "(note LIKE ? ESCAPE '\\' OR category IN ($categories) OR vehicle_id IN ($ids))"
+            args += "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        }
+        return parts.joinToString(" AND ") to args.toTypedArray()
+    }
+}
+
+class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vandiledger.db", null, 2) {
 
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
 
@@ -32,10 +51,16 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vand
                notified_stage TEXT NOT NULL, notified_on TEXT)"""
         )
         db.execSQL("CREATE INDEX reminder_vehicle ON reminder(vehicle_id)")
+        addDateIndex(db)
     }
 
+    /** Keeps the newest-first list and the monthly totals quick however many entries there are. */
+    private fun addDateIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX entry_date ON entry(date)")
+
     /** Add a step here (and raise the version above) whenever a table changes, so existing data is kept. */
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        if (from < 2) addDateIndex(db)
+    }
 
     fun vehicles(): List<Vehicle> = rows("SELECT * FROM vehicle ORDER BY id") { c ->
         Vehicle(
@@ -45,14 +70,70 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vand
         )
     }
 
-    /** Newest first. */
-    fun entries(): List<Entry> = rows("SELECT * FROM entry ORDER BY date DESC, id DESC") { c ->
-        Entry(
-            c.long("id"), c.long("vehicle_id"), LocalDate.parse(c.text("date")),
-            Category.valueOf(c.text("category")), c.long("paise"), c.longOrNull("odo")?.toInt(),
-            c.longOrNull("ml"), c.long("full_tank") == 1L, c.long("missed_fill") == 1L, c.text("note")
-        )
+    /** Every entry, newest first. Only for backup and export; screens use the narrower queries below. */
+    fun entries(): List<Entry> = entriesWhere("1")
+
+    fun entry(id: Long): Entry? = entriesWhere("id=?", id.toString()).firstOrNull()
+
+    /** Mileage needs every fill-up, so it is kept until something is written. */
+    fun mileage(vehicleId: Long): List<Mileage> = mileages.getOrPut(vehicleId) {
+        mileage(entriesWhere("vehicle_id=? AND category='FUEL'", vehicleId.toString()))
     }
+
+    private val mileages = ConcurrentHashMap<Long, List<Mileage>>()
+
+    /** One screenful of the entries that match. */
+    fun page(f: EntryFilter, from: Int, count: Int): List<Entry> =
+        f.where().let { (sql, args) -> entriesWhere(sql, *args, tail = " LIMIT $count OFFSET $from") }
+
+    /** Number and total amount of the entries that match. */
+    fun count(f: EntryFilter): Pair<Int, Long> = f.where().let { (sql, args) ->
+        rows("SELECT COUNT(*), TOTAL(paise) FROM entry WHERE $sql", *args) { it.getInt(0) to it.getLong(1) }.single()
+    }
+
+    private fun entriesWhere(where: String, vararg args: String, tail: String = ""): List<Entry> =
+        rows("SELECT * FROM entry WHERE $where ORDER BY date DESC, id DESC$tail", *args) { c ->
+            Entry(
+                c.long("id"), c.long("vehicle_id"), LocalDate.parse(c.text("date")),
+                Category.valueOf(c.text("category")), c.long("paise"), c.longOrNull("odo")?.toInt(),
+                c.longOrNull("ml"), c.long("full_tank") == 1L, c.long("missed_fill") == 1L, c.text("note")
+            )
+        }
+
+    /** Every dated odometer reading of a vehicle, leaving out the entry being edited. */
+    fun readings(v: Vehicle, exceptEntry: Long = 0): List<Reading> =
+        readingsWhere("vehicle_id=? AND id<>? AND odo IS NOT NULL", v.id, exceptEntry) + Reading(v.odoDate, v.odo)
+
+    private fun readingsWhere(where: String, vararg args: Any): List<Reading> =
+        rows("SELECT date, odo FROM entry WHERE $where", *args.map { it.toString() }.toTypedArray()) {
+            Reading(LocalDate.parse(it.getString(0)), it.getInt(1))
+        }
+
+    /** Same answer as pace(readings(v)), reading only the last six months. */
+    fun pace(v: Vehicle): Pace {
+        val typed = Reading(v.odoDate, v.odo)
+        val now = latest(
+            readingsWhere("vehicle_id=? AND odo IS NOT NULL ORDER BY odo DESC, date DESC LIMIT 1", v.id) + typed
+        )
+        val recent = readingsWhere(
+            "vehicle_id=? AND odo IS NOT NULL AND date BETWEEN ? AND ?", v.id, now.date.minusDays(PACE_DAYS), now.date
+        )
+        return Pace(now, kmPerDay(recent + typed + now))
+    }
+
+    fun dueItems(vehicles: List<Vehicle>, today: LocalDate): List<DueItem> = dueItems(vehicles, reminders(), today, ::pace)
+
+    /** Cost per km over everything logged, in paise. */
+    fun paisePerKm(v: Vehicle, nowOdo: Int): Long? =
+        rows("SELECT TOTAL(paise), MIN(odo) FROM entry WHERE vehicle_id=?", v.id.toString()) {
+            paisePerKm(it.getLong(0), if (it.isNull(1)) v.startOdo else minOf(v.startOdo, it.getInt(1)), nowOdo)
+        }.single()
+
+    /** Totals for the months from [from] to [to], both included. */
+    fun spends(from: YearMonth, to: YearMonth): List<Spend> = rows(
+        """SELECT vehicle_id, category, substr(date, 1, 7), SUM(paise) FROM entry
+           WHERE date >= ? AND date < ? GROUP BY 1, 2, 3""", "$from-01", "${to.plusMonths(1)}-01"
+    ) { Spend(it.getLong(0), Category.valueOf(it.getString(1)), YearMonth.parse(it.getString(2)), it.getLong(3)) }
 
     fun reminders(): List<Reminder> = rows("SELECT * FROM reminder ORDER BY id") { c ->
         Reminder(
@@ -99,6 +180,7 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vand
 
     /** Replaces everything, or nothing if any row fails. */
     fun restore(s: Snapshot) = transaction {
+        mileages.clear()
         writableDatabase.delete("vehicle", null, null)
         s.vehicles.forEach { save(it) }
         s.entries.forEach { save(it) }
@@ -116,17 +198,19 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "vand
     }
 
     private fun delete(table: String, id: Long) {
+        mileages.clear()
         writableDatabase.delete(table, "id=?", arrayOf(id.toString()))
     }
 
     private fun write(table: String, id: Long, values: ContentValues) {
+        mileages.clear()
         if (id != 0L) values.put("id", id)
         val exists = id != 0L && writableDatabase.update(table, values, "id=?", arrayOf(id.toString())) > 0
         if (!exists) writableDatabase.insertOrThrow(table, null, values)
     }
 
-    private fun <T> rows(sql: String, f: (Cursor) -> T): List<T> =
-        readableDatabase.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(f(c)) } }
+    private fun <T> rows(sql: String, vararg args: String, f: (Cursor) -> T): List<T> =
+        readableDatabase.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(f(c)) } }
 
     private fun Cursor.long(n: String) = getLong(getColumnIndexOrThrow(n))
     private fun Cursor.text(n: String) = getString(getColumnIndexOrThrow(n))

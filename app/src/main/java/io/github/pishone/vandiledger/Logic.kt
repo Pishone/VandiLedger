@@ -9,24 +9,28 @@ import kotlin.math.ceil
 
 const val WARN_DAYS = 15L
 const val WARN_KM = 300
+const val PACE_DAYS = 180L
 private const val MIN_KM_FOR_COST = 100
 
 // ---- Odometer ----
 
 data class Reading(val date: LocalDate, val odo: Int)
 
-fun readings(v: Vehicle, entries: List<Entry>): List<Reading> =
-    entries.mapNotNull { e -> e.odo?.let { Reading(e.date, it) } } + Reading(v.odoDate, v.odo)
+private val byOdo = compareBy<Reading>({ it.odo }, { it.date })
 
 /** The highest reading; on a tie, the most recent one. */
-fun currentOdo(v: Vehicle, entries: List<Entry>): Reading =
-    readings(v, entries).maxWith(compareBy({ it.odo }, { it.date }))
+fun latest(readings: List<Reading>): Reading = readings.maxWith(byOdo)
+
+/** Where the odometer is now and how fast it moves: all that reminders need to know about a vehicle. */
+data class Pace(val now: Reading, val perDay: Double?)
+
+fun pace(readings: List<Reading>) = Pace(latest(readings), kmPerDay(readings))
 
 /** Average daily distance over the last six months of readings, or null if there is too little to go on. */
 fun kmPerDay(readings: List<Reading>): Double? {
-    val last = readings.maxWithOrNull(compareBy({ it.odo }, { it.date })) ?: return null
+    val last = readings.maxWithOrNull(byOdo) ?: return null
     val first = readings
-        .filter { it.date >= last.date.minusDays(180) && it.date <= last.date }
+        .filter { it.date >= last.date.minusDays(PACE_DAYS) && it.date <= last.date }
         .minWithOrNull(compareBy({ it.date }, { it.odo })) ?: return null
     val days = ChronoUnit.DAYS.between(first.date, last.date)
     val km = last.odo - first.odo
@@ -80,10 +84,34 @@ fun averageKmpl(points: List<Mileage>): Double? =
     if (points.isEmpty()) null else points.sumOf { it.km } * 1000.0 / points.sumOf { it.ml }
 
 /** Everything spent divided by distance covered, in paise. Null until the distance is meaningful. */
-fun paisePerKm(v: Vehicle, entries: List<Entry>): Long? {
-    val from = minOf(v.startOdo, entries.mapNotNull { it.odo }.minOrNull() ?: v.startOdo)
-    val km = currentOdo(v, entries).odo - from
-    return if (km < MIN_KM_FOR_COST) null else entries.sumOf { it.paise } / km
+fun paisePerKm(spent: Long, fromOdo: Int, toOdo: Int): Long? {
+    val km = toOdo - fromOdo
+    return if (km < MIN_KM_FOR_COST) null else spent / km
+}
+
+// ---- Fuel: any two of amount, litres and price give the third ----
+
+enum class FuelField { AMOUNT, LITRES, PRICE }
+
+/** Amount and price in paise, quantity in ml. */
+data class FuelValues(val paise: Long?, val ml: Long?, val price: Long?) {
+    fun without(f: FuelField): Long? = when (f) {
+        FuelField.AMOUNT -> if (ml != null && price != null) divide(ml * price, 1000) else null
+        FuelField.LITRES -> if (paise != null && price != null) divide(paise * 1000, price) else null
+        FuelField.PRICE -> if (paise != null && ml != null) divide(paise * 1000, ml) else null
+    }
+
+    private fun divide(a: Long, b: Long): Long? = if (a <= 0 || b <= 0) null else (a + b / 2) / b
+}
+
+/**
+ * Which field the app should fill in after the user typed in [typed]. [filled] is the one it filled before.
+ * Amount and litres are what the bill shows, so the price gives way first.
+ */
+fun fieldToFill(typed: FuelField, filled: FuelField?, empty: Set<FuelField>): FuelField? = when {
+    filled != null && filled != typed -> filled
+    filled == typed -> if (typed == FuelField.PRICE) FuelField.LITRES else FuelField.PRICE
+    else -> (empty - typed).singleOrNull()
 }
 
 // ---- Reminders ----
@@ -123,12 +151,21 @@ fun due(r: Reminder, today: LocalDate, now: Reading, perDay: Double?): Due {
 data class DueItem(val vehicle: Vehicle, val reminder: Reminder, val due: Due)
 
 /** All reminders, most urgent first. */
-fun dueItems(s: Snapshot, today: LocalDate): List<DueItem> = s.vehicles.flatMap { v ->
-    val own = s.entries.filter { it.vehicleId == v.id }
-    val now = currentOdo(v, own)
-    val perDay = kmPerDay(readings(v, own))
-    s.reminders.filter { it.vehicleId == v.id }.map { DueItem(v, it, due(it, today, now, perDay)) }
-}.sortedWith(compareByDescending<DueItem> { it.due.stage }.thenBy { it.due.expected ?: LocalDate.MAX })
+fun dueItems(vehicles: List<Vehicle>, reminders: List<Reminder>, today: LocalDate, paceOf: (Vehicle) -> Pace): List<DueItem> =
+    vehicles.flatMap { v ->
+        val own = reminders.filter { it.vehicleId == v.id }
+        if (own.isEmpty()) return@flatMap emptyList()
+        val p = paceOf(v)
+        own.map { DueItem(v, it, due(it, today, p.now, p.perDay)) }
+    }.sortedWith(compareByDescending<DueItem> { it.due.stage }.thenBy { it.due.expected ?: LocalDate.MAX })
+
+/** How much of the interval has passed, from 0 to 1, for whichever limit is further along. */
+fun used(r: Reminder, d: Due): Float {
+    val time = if (d.date != null && d.daysLeft != null)
+        1f - d.daysLeft.toFloat() / maxOf(1L, ChronoUnit.DAYS.between(r.lastDate, d.date)) else 0f
+    val distance = if (r.everyKm != null && d.kmLeft != null) 1f - d.kmLeft.toFloat() / r.everyKm else 0f
+    return maxOf(time, distance).coerceIn(0f, 1f)
+}
 
 /** "In 12 days or 450 km" / "Overdue by 3 days". Shows both limits when both are set. */
 fun dueText(d: Due): String {
@@ -166,21 +203,41 @@ fun complete(r: Reminder, date: LocalDate, odo: Int): Reminder {
     return r.copy(lastDate = from, lastOdo = odo, notifiedStage = Stage.OK, notifiedOn = null)
 }
 
-// ---- Monthly summary ----
+// ---- Spending ----
 
-data class MonthSummary(
+/** Money spent on one vehicle and category within one month. */
+data class Spend(val vehicleId: Long, val category: Category, val month: YearMonth, val paise: Long)
+
+data class Summary(
     val total: Long,
-    val byVehicle: List<Pair<Long, Long>>,
-    val byCategory: List<Pair<Category, Long>>
+    val byVehicle: Map<Long, Long>,
+    /** Largest first. */
+    val byCategory: List<Pair<Category, Long>>,
+    val byMonth: Map<YearMonth, Long>
 )
 
-fun monthSummary(entries: List<Entry>, month: YearMonth): MonthSummary {
-    val inMonth = entries.filter { YearMonth.from(it.date) == month }
-    return MonthSummary(
-        inMonth.sumOf { it.paise },
-        inMonth.groupBy { it.vehicleId }.map { (k, l) -> k to l.sumOf { it.paise } }.sortedByDescending { it.second },
-        inMonth.groupBy { it.category }.map { (k, l) -> k to l.sumOf { it.paise } }.sortedByDescending { it.second }
-    )
+fun summarize(spends: List<Spend>) = Summary(
+    spends.sumOf { it.paise },
+    spends.groupBy { it.vehicleId }.mapValues { (_, l) -> l.sumOf { it.paise } },
+    spends.groupBy { it.category }.map { (k, l) -> k to l.sumOf { it.paise } }
+        .filter { it.second > 0 }.sortedByDescending { it.second },
+    spends.groupBy { it.month }.mapValues { (_, l) -> l.sumOf { it.paise } }
+)
+
+/** "12%", or "<1%" for something small but not nothing. */
+fun percent(part: Long, whole: Long): String {
+    if (part <= 0 || whole <= 0) return "0%"
+    val p = (part * 100 + whole / 2) / whole
+    return if (p == 0L) "<1%" else "$p%"
+}
+
+/** The next round number at or above a value, for the top of a chart: 1, 2 or 5 times a power of ten. */
+fun roundUp(paise: Long): Long {
+    var step = 100L
+    while (true) {
+        for (m in listOf(1, 2, 5)) if (step * m >= paise) return step * m
+        step *= 10
+    }
 }
 
 // ---- Numbers and text ----
@@ -188,6 +245,8 @@ fun monthSummary(entries: List<Entry>, month: YearMonth): MonthSummary {
 private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 fun formatDate(d: LocalDate): String = "${d.dayOfMonth} ${MONTHS[d.monthValue - 1]} ${d.year}"
+fun formatDay(d: LocalDate): String = "${d.dayOfMonth} ${MONTHS[d.monthValue - 1]}"
+fun monthName(month: Int): String = MONTHS[month - 1]
 fun formatMonth(m: YearMonth): String = "${MONTHS[m.monthValue - 1]} ${m.year}"
 
 /** Indian digit grouping: 12,34,567. */
@@ -207,6 +266,17 @@ fun formatMoney(paise: Long): String {
 
 /** For totals, where paise are noise. */
 fun formatRupees(paise: Long): String = "₹" + group((paise + 50) / 100)
+
+/** For charts, where space is short: ₹950, ₹12.5k, ₹1.2L. */
+fun shortRupees(paise: Long): String {
+    val rupees = (paise + 50) / 100
+    fun cut(unit: Double) = formatOne(rupees / unit).removeSuffix(".0")
+    return "₹" + when {
+        rupees < 1000 -> rupees.toString()
+        rupees < 99_950 -> cut(1000.0) + "k"
+        else -> cut(100_000.0) + "L"
+    }
+}
 
 fun formatOne(d: Double): String = BigDecimal(d).setScale(1, RoundingMode.HALF_UP).toPlainString()
 

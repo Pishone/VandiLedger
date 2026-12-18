@@ -24,11 +24,12 @@ class ReminderActivity : BaseActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val id = intent.getLongExtra(ID, 0)
-        val data = db.snapshot()
-        val old = data.reminders.find { it.id == id }
-        if ((id != 0L && old == null) || data.vehicles.isEmpty()) return finish()
+        val vehicles = db.vehicles()
+        val old = db.reminders().find { it.id == id }
+        if ((id != 0L && old == null) || vehicles.isEmpty()) return finish()
 
-        var vehicle = data.vehicles.find { it.id == old?.vehicleId } ?: data.vehicles.first()
+        val wanted = old?.vehicleId ?: intent.getLongExtra(VEHICLE, 0)
+        var vehicle = vehicles.find { it.id == wanted } ?: vehicles.first()
         var category = old?.category ?: Category.SERVICE
         var lastDate = old?.lastDate ?: LocalDate.now()
         val oldYears = old?.everyMonths?.let { it % 12 == 0 } ?: false
@@ -42,17 +43,17 @@ class ReminderActivity : BaseActivity() {
         val lastOdo = number(false).apply { old?.let { setText(it.lastOdo.toString()) } }
         val preview = text("", 15f, R.color.accent, bold = true).margins(top = 8)
 
-        fun now() = currentOdo(vehicle, data.entries.filter { it.vehicleId == vehicle.id })
+        var nowOdo = db.pace(vehicle).now
         fun months(): Int? = parseInt(every.text.toString())?.takeIf { it in 1..600 }?.let { if (years) it * 12 else it }
         fun distance(): Int? = parseInt(km.text.toString())?.takeIf { it > 0 }
         fun build() = Reminder(
             id, vehicle.id, title.text.toString().trim(), category, months(), distance(), lastDate,
-            parseInt(lastOdo.text.toString()) ?: now().odo
+            parseInt(lastOdo.text.toString()) ?: nowOdo.odo
         )
 
         fun refresh() {
-            lastOdo.hint = "Now: " + formatKm(now().odo)
-            val d = due(build(), LocalDate.now(), now(), null)
+            lastOdo.hint = "Now: " + formatKm(nowOdo.odo)
+            val d = due(build(), LocalDate.now(), nowOdo, null)
             val parts = listOfNotNull(d.date?.let(::formatDate), d.odo?.let(::formatKm))
             preview.text = when (parts.size) {
                 0 -> "Set months or years, km, or both"
@@ -82,9 +83,10 @@ class ReminderActivity : BaseActivity() {
 
         val f = column()
         f.addView(label("Vehicle"))
-        f.addView(spinner(data.vehicles.map { it.name }, data.vehicles.indexOf(vehicle)) {
-            val changed = vehicle != data.vehicles[it]
-            vehicle = data.vehicles[it]
+        f.addView(spinner(vehicles.map { it.name }, vehicles.indexOf(vehicle)) {
+            val changed = vehicle != vehicles[it]
+            vehicle = vehicles[it]
+            nowOdo = db.pace(vehicle).now
             // Bikes and cars have different usual intervals, so refill an unrenamed preset.
             if (old == null && changed) {
                 presets(vehicle.type).find { p -> p.title.isNotEmpty() && p.title == title.text.toString() }?.let(::fill)
@@ -104,7 +106,7 @@ class ReminderActivity : BaseActivity() {
         f.addView(label("Category"))
         f.addView(categories)
         f.addView(label("Repeat every"))
-        f.addView(row(every.weight(), unit.weight()))
+        f.addView(row(every.weight(), unit.weight().margins(left = 8)))
         f.addView(label("Or every (km)"))
         f.addView(km)
         f.addView(preview)
@@ -144,5 +146,6 @@ class ReminderActivity : BaseActivity() {
 
     companion object {
         const val ID = "id"
+        const val VEHICLE = "vehicle"
     }
 }

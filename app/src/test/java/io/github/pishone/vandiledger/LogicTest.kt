@@ -126,26 +126,57 @@ class LogicTest {
     }
 
     @Test fun costPerKm() {
-        val e = fuel("2026-02-01", 1200, 5.0) // Rs 500 over 200 km
-        assertEquals(250L, paisePerKm(bike, listOf(e)))
-        assertNull(paisePerKm(bike, listOf(e.copy(odo = 1050))))
+        assertEquals(250L, paisePerKm(50000, 1000, 1200))
+        assertNull(paisePerKm(50000, 1000, 1050))
     }
 
-    @Test fun monthTotals() {
-        val a = fuel("2026-01-31", 1, 1.0)
-        val b = a.copy(id = 90, vehicleId = 2, category = Category.PUC, paise = 10000)
-        val c = a.copy(id = 91, date = d("2026-02-01"))
-        val s = monthSummary(listOf(a, b, c), YearMonth.of(2026, 1))
-        assertEquals(60000, s.total)
-        assertEquals(listOf(1L to 50000L, 2L to 10000L), s.byVehicle)
-        assertEquals(listOf(Category.FUEL to 50000L, Category.PUC to 10000L), s.byCategory)
+    @Test fun anyTwoFuelValuesGiveTheThird() {
+        assertEquals(10417L, FuelValues(50000, 4800, null).without(FuelField.PRICE))
+        assertEquals(4785L, FuelValues(50000, null, 10450).without(FuelField.LITRES))
+        assertEquals(50160L, FuelValues(null, 4800, 10450).without(FuelField.AMOUNT))
+        assertNull(FuelValues(50000, 0, null).without(FuelField.PRICE))
+        assertNull(FuelValues(50000, null, null).without(FuelField.PRICE))
+    }
+
+    @Test fun fuelFieldToFill() {
+        val none = emptySet<FuelField>()
+        // Nothing to fill until two are typed, then the one left empty.
+        assertNull(fieldToFill(FuelField.AMOUNT, null, setOf(FuelField.LITRES, FuelField.PRICE)))
+        assertEquals(FuelField.LITRES, fieldToFill(FuelField.PRICE, null, setOf(FuelField.LITRES)))
+        // Typing on keeps the same one filled.
+        assertEquals(FuelField.LITRES, fieldToFill(FuelField.AMOUNT, FuelField.LITRES, none))
+        // Typing over the filled one moves on to another.
+        assertEquals(FuelField.PRICE, fieldToFill(FuelField.LITRES, FuelField.LITRES, none))
+        assertEquals(FuelField.LITRES, fieldToFill(FuelField.PRICE, FuelField.PRICE, none))
+        assertEquals(FuelField.PRICE, fieldToFill(FuelField.AMOUNT, FuelField.AMOUNT, none))
+    }
+
+    @Test fun spendingTotals() {
+        val jan = YearMonth.of(2026, 1)
+        val s = summarize(listOf(
+            Spend(1, Category.FUEL, jan, 50000), Spend(2, Category.PUC, jan, 10000),
+            Spend(1, Category.SERVICE, jan.plusMonths(1), 90000), Spend(1, Category.FASTAG, jan, 0)))
+        assertEquals(150000, s.total)
+        assertEquals(mapOf(1L to 140000L, 2L to 10000L), s.byVehicle)
+        assertEquals(listOf(Category.SERVICE to 90000L, Category.FUEL to 50000L, Category.PUC to 10000L), s.byCategory)
+        assertEquals(mapOf(jan to 60000L, jan.plusMonths(1) to 90000L), s.byMonth)
+        assertEquals("33%", percent(50000, 150000)); assertEquals("<1%", percent(1, 150000)); assertEquals("0%", percent(0, 0))
+        assertEquals(listOf(100L, 20000L, 500000L, 500000L), listOf(0L, 10001L, 200001L, 500000L).map(::roundUp))
+    }
+
+    @Test fun intervalUsed() {
+        val r = reminder(6, 5000) // 181 days from 1 January
+        val byKm = due(r, d("2026-01-01"), Reading(d("2026-01-01"), 3500), null)
+        assertEquals(0.5f, used(r, byKm), 0.001f)
+        assertEquals(1f, used(r, due(r, d("2026-12-01"), Reading(d("2026-12-01"), 1000), null)), 0.001f)
+        assertEquals(0f, used(r, due(r, d("2025-12-01"), Reading(d("2026-01-01"), 900), null)), 0.001f)
     }
 
     @Test fun dueItemsAreSortedAndWorded() {
         val today = d("2026-06-20")
         val v = bike.copy(odo = 5900, odoDate = today)
         val list = listOf(reminder(12, null), reminder(6, 5000).copy(id = 2), reminder(null, 4500).copy(id = 3))
-        val items = dueItems(Snapshot(listOf(v), emptyList(), list), today)
+        val items = dueItems(listOf(v), list, today) { pace(listOf(Reading(it.odoDate, it.odo))) }
         assertEquals(listOf(3L, 2L, 1L), items.map { it.reminder.id })
         assertEquals(listOf("Overdue by 400 km", "In 11 days or 100 km", "In 6 months"), items.map { dueText(it.due) })
         assertEquals("Due now", dueText(due(reminder(6, null), d("2026-07-01"), Reading(today, 1), null)))
@@ -157,6 +188,8 @@ class LogicTest {
         assertEquals("999", group(999))
         assertEquals("₹1,250.05", formatMoney(125005))
         assertEquals("₹1,250", formatMoney(125000))
+        assertEquals(listOf("₹950", "₹12.5k", "₹20k", "₹1L", "₹1.2L"),
+            listOf(95000L, 1250000L, 2000000L, 9999900L, 12000000L).map(::shortRupees))
         assertEquals(123450L, parseScaled("1,234.5", 2))
         assertEquals(4567L, parseScaled("4.567", 3))
         assertEquals(500L, parseScaled("5.", 2))

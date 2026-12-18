@@ -57,9 +57,9 @@ object Notifier {
             NotificationChannel(CHANNEL, "Service and renewal reminders", NotificationManager.IMPORTANCE_DEFAULT)
         )
         if (!manager.areNotificationsEnabled()) return
-        val data = Db.get(c).snapshot()
+        val db = Db.get(c)
         val today = LocalDate.now()
-        for (item in dueItems(data, today)) {
+        for (item in db.dueItems(db.vehicles(), today)) {
             if (!shouldNotify(item.reminder, item.due.stage, today)) continue
             val open = PendingIntent.getActivity(
                 c, 0, Intent(c, MainActivity::class.java).putExtra(MainActivity.TAB, MainActivity.REMINDERS)
@@ -76,7 +76,7 @@ object Notifier {
                     .setAutoCancel(true)
                     .build()
             )
-            Db.get(c).markNotified(item.reminder.id, item.due.stage, today)
+            db.markNotified(item.reminder.id, item.due.stage, today)
         }
     }
 

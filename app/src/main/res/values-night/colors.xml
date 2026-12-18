@@ -1,11 +1,24 @@
 <resources>
-    <color name="bg">#111316</color>
-    <color name="card">#1C1F24</color>
-    <color name="ink">#ECEEF1</color>
-    <color name="muted">#A0A8B4</color>
-    <color name="line">#31363E</color>
-    <color name="accent">#9DBDFF</color>
-    <color name="on_accent">#0B1F47</color>
+    <color name="bg">#0C1312</color>
+    <color name="card">#17211F</color>
+    <color name="ink">#E8EFED</color>
+    <color name="muted">#9BAAA6</color>
+    <color name="line">#2B3936</color>
+    <color name="accent">#6FD3C7</color>
+    <color name="on_accent">#06302D</color>
     <color name="soon">#F2B75C</color>
     <color name="due">#FF9B93</color>
+
+    <color name="cluster_top">#164B47</color>
+    <color name="cluster_bottom">#0E302D</color>
+
+    <color name="chart1">#338CED</color>
+    <color name="chart2">#E76624</color>
+    <color name="chart3">#00A888</color>
+    <color name="chart4">#D28E05</color>
+    <color name="chart5">#E24D8B</color>
+    <color name="chart6">#0AAC23</color>
+    <color name="chart7">#9887EF</color>
+    <color name="chart8">#EB6263</color>
+    <color name="chart_rest">#84928E</color>
 </resources>

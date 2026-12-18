@@ -37,7 +37,7 @@ class SettingsActivity : BaseActivity() {
                 if (choices[it].first != 0 && AutoBackup.folder(this) == null) pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER)
                 else runAuto()
             }
-        })
+        }.margins(top = 8, bottom = 6))
         status = text("", 14f, R.color.muted)
         f.addView(status)
 

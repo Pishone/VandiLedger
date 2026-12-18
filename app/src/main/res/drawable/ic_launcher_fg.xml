@@ -1,7 +1,8 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M33,62 A22,22 0 1 1 75,62" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" />
-    <path android:pathData="M54,55 L65,42" android:strokeColor="#FFC93C" android:strokeWidth="5" android:strokeLineCap="round" />
-    <path android:pathData="M54,55 m-4,0 a4,4 0 1 0 8,0 a4,4 0 1 0 -8,0" android:fillColor="#FFC93C" />
-    <path android:pathData="M42,69 H66 M42,77 H58" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+<!-- The Tamil letter va, the first letter of vandi, as a road curling out of a wheel. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M30,60 C30,46 35.5,38.5 44,38.5 C52.5,38.5 56,45 56,54 V63.5 Q56,69 61.5,69 H71 Q76.5,69 76.5,63.5 V39.5" android:strokeColor="@color/icon_road" android:strokeWidth="8.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M31.7,48.2 L31.9,47.7 L32.1,47.3 L32.3,46.8 L32.5,46.4 L32.7,46.0 L32.9,45.5 M35.1,42.3 L35.7,41.7 L36.3,41.2 L36.9,40.7 L37.6,40.3 M41.5,38.7 L42.3,38.6 L43.2,38.5 L44.0,38.5 L44.4,38.5 M48.5,39.2 L49.2,39.5 L49.8,39.8 L50.3,40.1 L50.9,40.5 L51.4,40.9 M53.9,44.0 L54.2,44.7 L54.5,45.3 L54.8,46.0 L55.0,46.7 M55.9,51.0 L55.9,51.8 L56.0,52.7 L56.0,53.6 L56.0,54.0 L56.0,54.5 M56.0,58.0 L56.0,58.8 L56.0,59.5 L56.0,60.2 L56.0,60.9 L56.0,61.6 M56.2,65.2 L56.3,65.9 L56.6,66.6 L57.0,67.1 L57.4,67.6 L57.9,68.0 M61.5,69.0 L62.0,69.0 L62.7,69.0 L63.4,69.0 L64.1,69.0 L64.8,69.0 M68.9,69.0 L69.8,69.0 L70.8,69.0 L71.4,69.0 L72.0,68.9 M75.5,67.2 L75.8,66.7 L76.1,66.0 L76.3,65.3 L76.4,64.5 L76.5,63.7 M76.5,59.9 L76.5,59.3 L76.5,58.7 L76.5,58.1 L76.5,57.5 L76.5,56.9 M76.5,52.7 L76.5,52.1 L76.5,51.5 L76.5,50.9 L76.5,50.3 L76.5,49.7 M76.5,45.5 L76.5,44.9 L76.5,44.3 L76.5,43.7 L76.5,43.1 L76.5,42.5" android:strokeColor="@color/icon_bg" android:strokeWidth="1.5" android:strokeLineCap="butt" android:strokeLineJoin="round" />
+    <path android:pathData="M28.6,60.5 a9.6,9.6 0 1 0 19.2,0 a9.6,9.6 0 1 0 -19.2,0" android:fillColor="@color/icon_bg" android:strokeColor="@color/icon_road" android:strokeWidth="5.2" />
+    <path android:pathData="M35.4,60.5 a2.8,2.8 0 1 0 5.6,0 a2.8,2.8 0 1 0 -5.6,0" android:fillColor="@color/icon_hub" />
 </vector>
